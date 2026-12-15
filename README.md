@@ -28,7 +28,7 @@ Explorer right-click menu (in the Windows 11 main menu, not only "Show more opti
 - Add to "Name.zip", Add to archive... (any files or folders)
 
 Test builds are signed with a throwaway `CN=DynaZip Test` certificate made fresh in each CI run;
-its private key is never saved. `installer/Install.ps1` trusts that certificate and installs the
+its private key is never saved. `installer/Install.cmd` (which runs `Install.ps1`) trusts that certificate and installs the
 package for the PC's architecture. See `installer/README.txt`.
 
 The app also takes these verbs on its command line, which the menu uses:

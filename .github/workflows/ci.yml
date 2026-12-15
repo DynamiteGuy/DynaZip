@@ -159,17 +159,25 @@ jobs:
           }
           Export-Certificate -Cert $cert -FilePath dist/DynaZip-Test.cer | Out-Null
           Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey
-          Copy-Item installer/Install.ps1, installer/Uninstall.ps1, installer/README.txt dist/
+          Copy-Item installer/Install.ps1, installer/Uninstall.ps1, installer/Install.cmd, installer/Uninstall.cmd, installer/README.txt dist/
 
       - name: Install on the runner
         shell: pwsh
         run: |
+          # The scripts must parse in Windows PowerShell 5.1, which Install.cmd uses.
+          foreach ($ps1 in 'installer/Install.ps1', 'installer/Uninstall.ps1') {
+            powershell.exe -NoProfile -Command "`$e = `$null; [void][Management.Automation.Language.Parser]::ParseFile('$ps1', [ref]`$null, [ref]`$e); if (`$e) { `$e; exit 1 }"
+            if ($LASTEXITCODE -ne 0) { Write-Error "$ps1 does not parse"; exit 1 }
+          }
           Import-Certificate -FilePath dist/DynaZip-Test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
           $msix = Get-ChildItem dist -Filter '*_x64.msix' | Select-Object -First 1
           Add-AppxPackage -Path $msix.FullName
           $pkg = Get-AppxPackage -Name DynaZip
           if (-not $pkg) { Write-Error "DynaZip did not install"; exit 1 }
           $pkg | Format-List Name, Version, PackageFamilyName, InstallLocation
+          # Build the Explorer menu through the package's COM registration, the way Explorer does.
+          build/shellext-x64/Release/DynaZip.ShellExt.Test.exe --installed
+          if ($LASTEXITCODE -ne 0) { Write-Error "The installed Explorer menu did not activate"; exit 1 }
           # Start it through its package identity, the way the Start menu does.
           Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!App"
           Start-Sleep -Seconds 10

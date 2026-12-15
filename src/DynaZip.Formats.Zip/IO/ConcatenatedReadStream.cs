@@ -17,7 +17,7 @@ internal sealed class ConcatenatedReadStream : Stream
         {
             for (int i = 0; i < paths.Count; i++)
             {
-                _parts[i] = new FileStream(paths[i], FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.RandomAccess);
+                _parts[i] = new FileStream(paths[i], FileMode.Open, FileAccess.Read, ZipReader.ShareAll, 1 << 16, FileOptions.RandomAccess);
                 _starts[i] = start;
                 start += _parts[i].Length;
             }

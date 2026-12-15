@@ -36,6 +36,26 @@ public class ZipUpdaterTests
     }
 
     [Fact]
+    public void An_open_archive_does_not_block_other_programs()
+    {
+        // Another program (a backup or disc-burning tool) must be able to open the archive for
+        // writing, move it and delete it while DynaZip is showing it.
+        using var temp = new TempFolder();
+        string path = MakeArchive(temp);
+        string moved = temp.Combine("moved.zip");
+
+        using var reader = ZipReader.Open(path);
+        using (var other = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+        {
+            Assert.True(other.Length > 0);
+        }
+
+        File.Move(path, moved);
+        File.Delete(moved);
+        Assert.False(File.Exists(moved));
+    }
+
+    [Fact]
     public void Deletes_files_and_whole_folders()
     {
         using var temp = new TempFolder();
