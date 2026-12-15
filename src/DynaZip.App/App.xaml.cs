@@ -51,7 +51,7 @@ public partial class App : Application
             if (activation.Kind == Microsoft.Windows.AppLifecycle.ExtendedActivationKind.File &&
                 activation.Data is Windows.ApplicationModel.Activation.IFileActivatedEventArgs files)
             {
-                return LaunchRequest.Parse(["open", .. files.Files.Select(f => f.Path)]);
+                return LaunchRequest.Parse((string[])["open", .. files.Files.Select(f => f.Path)]);
             }
         }
         catch (System.Runtime.InteropServices.COMException)
