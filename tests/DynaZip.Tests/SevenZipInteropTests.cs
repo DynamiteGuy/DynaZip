@@ -101,4 +101,86 @@ public class SevenZipInteropTests
         Assert.Equal(random, File.ReadAllBytes(temp.Combine("out", "src", "sub", "b.bin")));
         Assert.Equal([7], File.ReadAllBytes(temp.Combine("out", "src", "sub", "naïve.txt")));
     }
+
+    [Theory]
+    [InlineData(DynaZip.Core.Security.EncryptionMethod.Aes128)]
+    [InlineData(DynaZip.Core.Security.EncryptionMethod.Aes192)]
+    [InlineData(DynaZip.Core.Security.EncryptionMethod.Aes256)]
+    public void SevenZip_decrypts_our_aes_archives(DynaZip.Core.Security.EncryptionMethod method)
+    {
+        if (!Available()) return;
+        using var temp = new TempFolder();
+        string zipPath = temp.Combine("aes.zip");
+        // ASCII on purpose: for non-ASCII AES passwords 7-Zip on Windows uses the system code
+        // page, while DynaZip writes UTF-8 (the same on every machine). 7-Zip also refuses to
+        // create ZIP archives with non-ASCII passwords. EncryptionTests covers reading those.
+        const string password = "S3cret pass 123!";
+        using (var writer = ZipWriter.Create(zipPath, new ZipWriterOptions { Encryption = method, Password = password }))
+        {
+            var text = TestData.Text(4000);
+            writer.AddFile("text.txt", new MemoryStream(text), DateTimeOffset.Now, CompressionLevel.Optimal, text.Length);
+            var random = TestData.Random(100_000);
+            writer.AddFile("random.bin", new MemoryStream(random), DateTimeOffset.Now, CompressionLevel.Optimal, random.Length);
+            writer.Finish();
+        }
+
+        var (exitCode, output) = Run("t", "-p" + password, zipPath);
+        Assert.True(exitCode == 0, output);
+        Assert.Contains("Everything is Ok", output, StringComparison.Ordinal);
+
+        var (badExit, _) = Run("t", "-pwrong", zipPath);
+        Assert.NotEqual(0, badExit);
+    }
+
+    [Theory]
+    [InlineData("AES256")]
+    [InlineData("ZipCrypto")]
+    public void We_decrypt_SevenZip_archives(string method)
+    {
+        if (!Available()) return;
+        using var temp = new TempFolder();
+        var text = TestData.Text(2000);
+        temp.WriteFile("src/a.txt", text);
+        string zipPath = temp.Combine("enc.zip");
+        var (exitCode, output) = Run("a", "-tzip", "-mem=" + method, "-pSecret!", zipPath, temp.Combine("src", "a.txt"));
+        Assert.True(exitCode == 0, output);
+
+        using var reader = ZipReader.Open(zipPath);
+        Assert.Equal(text, TestData.ReadAll(reader.OpenEntry(reader.Entries[0], "Secret!")));
+    }
+
+    [Fact]
+    public void SevenZip_reads_our_split_sets()
+    {
+        if (!Available()) return;
+        using var temp = new TempFolder();
+        string zipPath = temp.Combine("split.zip");
+        using (var writer = ZipWriter.CreateSplit(zipPath, 64 * 1024))
+        {
+            var random = TestData.Random(400_000);
+            writer.AddFile("random.bin", new MemoryStream(random), DateTimeOffset.Now, CompressionLevel.Optimal, random.Length);
+            var text = TestData.Text(5000);
+            writer.AddFile("text.txt", new MemoryStream(text), DateTimeOffset.Now, CompressionLevel.Optimal, text.Length);
+            writer.Finish();
+        }
+
+        var (exitCode, output) = Run("t", zipPath);
+        Assert.True(exitCode == 0, output);
+        Assert.Contains("Everything is Ok", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void We_read_SevenZip_volume_sets()
+    {
+        if (!Available()) return;
+        using var temp = new TempFolder();
+        var random = TestData.Random(300_000);
+        temp.WriteFile("src/r.bin", random);
+        string zipPath = temp.Combine("vol.zip");
+        var (exitCode, output) = Run("a", "-tzip", "-v100k", zipPath, temp.Combine("src", "r.bin"));
+        Assert.True(exitCode == 0, output);
+
+        using var reader = ZipReader.Open(zipPath + ".001");
+        Assert.Equal(random, TestData.ReadAll(reader.OpenEntry(reader.Entries[0])));
+    }
 }

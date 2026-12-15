@@ -18,8 +18,15 @@ internal sealed class ZipEntryRecord
     public required uint ExternalAttributes { get; init; }
     public required DateTimeOffset? LastModified { get; init; }
     public required bool IsDirectory { get; init; }
+    public required ushort DosTime { get; init; }
 
-    public bool IsEncrypted => (Flags & ZipFlags.Encrypted) != 0;
+    /// <summary>WinZip AES details from the 0x9901 extra field, when present.</summary>
+    public AesExtra? Aes { get; init; }
+
+    public bool IsEncrypted => (Flags & ZipFlags.Encrypted) != 0 || Method == ZipMethod.Aes;
+
+    /// <summary>The compression method of the data itself, looking through the AES wrapper.</summary>
+    public ushort ActualMethod => Aes?.ActualMethod ?? Method;
 
     public ArchiveEntry ToArchiveEntry() => new(
         Name,
@@ -30,3 +37,6 @@ internal sealed class ZipEntryRecord
         IsEncrypted,
         Crc32);
 }
+
+/// <summary>The WinZip AES extra field (0x9901): AE version, key strength and the real compression method.</summary>
+internal sealed record AesExtra(ushort VendorVersion, byte Strength, ushort ActualMethod);

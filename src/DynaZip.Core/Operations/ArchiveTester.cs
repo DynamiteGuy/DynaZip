@@ -1,3 +1,4 @@
+using DynaZip.Core.Security;
 using DynaZip.Core.Archives;
 using DynaZip.Core.Model;
 
@@ -40,7 +41,7 @@ public static class ArchiveTester
                     processed += read;
                 }
             }
-            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException)
+            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or ArchivePasswordException)
             {
                 issues.Add(new OperationIssue(entry.Name, ex.Message));
             }

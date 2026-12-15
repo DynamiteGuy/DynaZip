@@ -4,6 +4,8 @@ using System.IO.Hashing;
 using System.Text;
 using DynaZip.Core.Archives;
 using DynaZip.Core.Model;
+using DynaZip.Core.Security;
+using DynaZip.Formats.Zip.Crypto;
 using DynaZip.Formats.Zip.IO;
 
 namespace DynaZip.Formats.Zip;
@@ -59,13 +61,20 @@ public sealed class ZipReader : IArchiveReader
     /// <summary>The archive comment, or an empty string.</summary>
     public string Comment { get; }
 
-    /// <summary>Opens a ZIP file from disk.</summary>
+    /// <summary>
+    /// Opens a ZIP file from disk. Split archives are found automatically: pass the .zip of a
+    /// .z01/.z02/.zip set, or any part of a .zip.001/.zip.002 set.
+    /// </summary>
     public static ZipReader Open(string path)
     {
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.RandomAccess);
+        var (parts, layout) = SplitArchive.Resolve(path);
+        Stream stream = layout == SplitArchive.Layout.OneFile
+            ? new FileStream(parts[0], FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.RandomAccess)
+            : new ConcatenatedReadStream(parts);
         try
         {
-            return Open(stream, leaveOpen: false);
+            IReadOnlyList<long>? diskStarts = layout == SplitArchive.Layout.Segmented ? ((ConcatenatedReadStream)stream).Starts : null;
+            return Open(stream, leaveOpen: false, diskStarts);
         }
         catch
         {
@@ -75,7 +84,10 @@ public sealed class ZipReader : IArchiveReader
     }
 
     /// <summary>Opens a ZIP archive from a seekable stream.</summary>
-    public static ZipReader Open(Stream stream, bool leaveOpen = false)
+    public static ZipReader Open(Stream stream, bool leaveOpen = false) => Open(stream, leaveOpen, diskStarts: null);
+
+    /// <param name="diskStarts">For a split set joined into one stream: where each disk (part) begins.</param>
+    internal static ZipReader Open(Stream stream, bool leaveOpen, IReadOnlyList<long>? diskStarts)
     {
         ArgumentNullException.ThrowIfNull(stream);
         if (!stream.CanSeek || !stream.CanRead)
@@ -83,9 +95,28 @@ public sealed class ZipReader : IArchiveReader
             throw new ArgumentException("ZIP reading needs a readable, seekable stream.", nameof(stream));
         }
 
-        var directory = FindCentralDirectory(stream);
-        var records = ReadCentralDirectory(stream, directory);
+        var disks = new DiskMap(diskStarts);
+        var directory = FindCentralDirectory(stream, disks);
+        var records = ReadCentralDirectory(stream, directory, disks);
         return new ZipReader(stream, leaveOpen, records, directory.Comment);
+    }
+
+    /// <summary>Turns (disk number, disk-relative offset) pairs into positions in the joined stream.</summary>
+    private sealed class DiskMap(IReadOnlyList<long>? starts)
+    {
+        public bool IsSplit => starts is { Count: > 1 };
+
+        public long ToGlobal(uint disk, long offset, string what)
+        {
+            if (starts is null || starts.Count <= 1)
+            {
+                if (disk != 0) throw new InvalidDataException($"The {what} is on disk {disk + 1}, but only one part of a split archive was found.");
+                return offset;
+            }
+
+            if (disk >= starts.Count) throw new InvalidDataException($"The {what} is on disk {disk + 1}, but the set has only {starts.Count} parts.");
+            return starts[(int)disk] + offset;
+        }
     }
 
     /// <inheritdoc />
@@ -107,28 +138,53 @@ public sealed class ZipReader : IArchiveReader
             throw new NotSupportedException($"\"{record.Name}\" uses PKWARE strong encryption, which DynaZip does not support.");
         }
 
-        if (record.IsEncrypted || record.Method == ZipMethod.Aes)
-        {
-            throw new NotSupportedException($"\"{record.Name}\" is encrypted. Encrypted entries are supported from Phase 2.");
-        }
-
         long dataStart = GetDataStart(record);
         Stream raw = new SubReadStream(_stream, dataStart, record.CompressedSize);
+        Stream? encrypted = null;
+        bool checkCrc = true;
 
-        Stream decompressed = record.Method switch
+        if (record.Method == ZipMethod.Aes)
+        {
+            if (record.Aes is null)
+            {
+                throw new InvalidDataException($"\"{record.Name}\" is marked as AES-encrypted but has no AES extra field.");
+            }
+
+            if (string.IsNullOrEmpty(password)) throw new ArchivePasswordException(record.Name, PasswordProblem.Required);
+            raw = encrypted = new WinZipAesReadStream(raw, record.CompressedSize, record.Aes.Strength, password, record.Name);
+
+            // AE-2 stores no CRC; the HMAC protects the data instead.
+            checkCrc = record.Aes.VendorVersion == WinZipAes.VendorAe1;
+        }
+        else if (record.IsEncrypted)
+        {
+            if (string.IsNullOrEmpty(password)) throw new ArchivePasswordException(record.Name, PasswordProblem.Required);
+            byte check = (record.Flags & ZipFlags.DataDescriptor) != 0 ? (byte)(record.DosTime >> 8) : (byte)(record.Crc32 >> 24);
+            raw = encrypted = ZipCryptoReadStream.Open(raw, password, check, record.Name);
+        }
+
+        Stream decompressed = record.ActualMethod switch
         {
             ZipMethod.Stored => raw,
             ZipMethod.Deflated => new DeflateStream(raw, CompressionMode.Decompress),
             _ => throw new NotSupportedException(
-                $"\"{record.Name}\" uses {ZipMethod.Describe(record.Method)} compression, which is not supported yet."),
+                $"\"{record.Name}\" uses {ZipMethod.Describe(record.ActualMethod)} compression, which is not supported yet."),
         };
 
-        return new CrcVerifyingStream(decompressed, record.Crc32, record.UncompressedSize, record.Name);
+        return new CrcVerifyingStream(decompressed, record.Crc32, record.UncompressedSize, record.Name, checkCrc, encrypted);
     }
 
     /// <summary>Compression method name for display, such as "Deflate".</summary>
     public string GetMethodName(ArchiveEntry entry) =>
-        _byEntry.TryGetValue(entry, out var record) ? ZipMethod.Describe(record.Method) : "?";
+        _byEntry.TryGetValue(entry, out var record) ? ZipMethod.Describe(record.ActualMethod) : "?";
+
+    /// <summary>Encryption name for display, such as "AES-256", "ZipCrypto" or an empty string.</summary>
+    public string GetEncryptionName(ArchiveEntry entry)
+    {
+        if (!_byEntry.TryGetValue(entry, out var record) || !record.IsEncrypted) return string.Empty;
+        if (record.Aes is { } aes) return $"AES-{WinZipAes.KeyLength(aes.Strength) * 8}";
+        return "ZipCrypto";
+    }
 
     public void Dispose()
     {
@@ -158,7 +214,7 @@ public sealed class ZipReader : IArchiveReader
 
     private sealed record DirectoryLocation(long Offset, long Size, long EntryCount, long BaseOffset, string Comment);
 
-    private static DirectoryLocation FindCentralDirectory(Stream stream)
+    private static DirectoryLocation FindCentralDirectory(Stream stream, DiskMap disks)
     {
         long length = stream.Length;
         if (length < EocdSize)
@@ -190,8 +246,8 @@ public sealed class ZipReader : IArchiveReader
         }
 
         var record = tail.AsSpan(eocd, EocdSize);
-        ushort diskNumber = BinaryPrimitives.ReadUInt16LittleEndian(record[4..]);
-        ushort directoryDisk = BinaryPrimitives.ReadUInt16LittleEndian(record[6..]);
+        uint diskNumber = BinaryPrimitives.ReadUInt16LittleEndian(record[4..]);
+        uint directoryDisk = BinaryPrimitives.ReadUInt16LittleEndian(record[6..]);
         long entryCount = BinaryPrimitives.ReadUInt16LittleEndian(record[10..]);
         long directorySize = BinaryPrimitives.ReadUInt32LittleEndian(record[12..]);
         long directoryOffset = BinaryPrimitives.ReadUInt32LittleEndian(record[16..]);
@@ -210,18 +266,15 @@ public sealed class ZipReader : IArchiveReader
 
             if (BinaryPrimitives.ReadUInt32LittleEndian(locator) == ZipSignatures.Zip64EndOfCentralDirectoryLocator)
             {
-                long zip64Offset = (long)BinaryPrimitives.ReadUInt64LittleEndian(locator[8..]);
-                uint totalDisks = BinaryPrimitives.ReadUInt32LittleEndian(locator[16..]);
-                if (totalDisks > 1)
-                {
-                    throw new NotSupportedException("Split (multi-volume) archives are supported from Phase 2.");
-                }
+                uint zip64Disk = BinaryPrimitives.ReadUInt32LittleEndian(locator[4..]);
+                long zip64Offset = ReadInt64(locator[8..]);
+                long zip64Global = disks.ToGlobal(zip64Disk, zip64Offset, "ZIP64 end record");
 
                 // Data may be prepended (for example a self-extractor stub), so trust the locator's
                 // position over the stored offset when they disagree.
                 long expected = eocdPosition - Zip64LocatorSize - Zip64EocdMinSize;
-                long zip64Position = TryReadZip64Eocd(stream, zip64Offset, out var zip64)
-                    ? zip64Offset
+                long zip64Position = TryReadZip64Eocd(stream, zip64Global, out var zip64)
+                    ? zip64Global
                     : TryReadZip64Eocd(stream, expected, out zip64) ? expected : -1;
 
                 if (zip64Position < 0)
@@ -229,13 +282,8 @@ public sealed class ZipReader : IArchiveReader
                     throw new InvalidDataException("The ZIP64 end of central directory record is missing or damaged.");
                 }
 
-                diskNumber = 0;
-                directoryDisk = 0;
-                if (zip64.Disk != 0 || zip64.DirectoryDisk != 0)
-                {
-                    throw new NotSupportedException("Split (multi-volume) archives are supported from Phase 2.");
-                }
-
+                diskNumber = zip64.Disk;
+                directoryDisk = zip64.DirectoryDisk;
                 entryCount = zip64.EntryCount;
                 directorySize = zip64.DirectorySize;
                 directoryOffset = zip64.DirectoryOffset;
@@ -243,9 +291,11 @@ public sealed class ZipReader : IArchiveReader
             }
         }
 
-        if (diskNumber != 0 || directoryDisk != 0)
+        if (disks.IsSplit || diskNumber != 0 || directoryDisk != 0)
         {
-            throw new NotSupportedException("Split (multi-volume) archives are supported from Phase 2.");
+            // Split set: offsets are relative to the start of each part, and no stub can be prepended.
+            long start = disks.ToGlobal(directoryDisk, directoryOffset, "central directory");
+            return new DirectoryLocation(start, directorySize, entryCount, 0, comment);
         }
 
         if (directorySize < 0 || directoryOffset < 0 || directorySize > directoryEnd || directoryOffset > directoryEnd - directorySize)
@@ -254,11 +304,6 @@ public sealed class ZipReader : IArchiveReader
         }
 
         long baseOffset = directoryEnd - directorySize - directoryOffset;
-        if (baseOffset < 0)
-        {
-            throw new InvalidDataException("The central directory location is invalid.");
-        }
-
         return new DirectoryLocation(directoryOffset + baseOffset, directorySize, entryCount, baseOffset, comment);
     }
 
@@ -283,9 +328,9 @@ public sealed class ZipReader : IArchiveReader
         return true;
     }
 
-    private static List<ZipEntryRecord> ReadCentralDirectory(Stream stream, DirectoryLocation location)
+    private static List<ZipEntryRecord> ReadCentralDirectory(Stream stream, DirectoryLocation location, DiskMap disks)
     {
-        if (location.Size > stream.Length - location.Offset)
+        if (location.Offset < 0 || location.Size < 0 || location.Offset > stream.Length || location.Size > stream.Length - location.Offset)
         {
             throw new InvalidDataException("The central directory runs past the end of the file.");
         }
@@ -307,7 +352,7 @@ public sealed class ZipReader : IArchiveReader
         while (pos + CentralHeaderSize <= directory.Length &&
                BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(pos)) == ZipSignatures.CentralDirectoryHeader)
         {
-            records.Add(ParseCentralHeader(directory, ref pos, location.BaseOffset));
+            records.Add(ParseCentralHeader(directory, ref pos, location.BaseOffset, disks));
         }
 
         if (records.Count != location.EntryCount && location.EntryCount != ZipLimits.Max16)
@@ -319,7 +364,7 @@ public sealed class ZipReader : IArchiveReader
         return records;
     }
 
-    private static ZipEntryRecord ParseCentralHeader(byte[] directory, ref int pos, long baseOffset)
+    private static ZipEntryRecord ParseCentralHeader(byte[] directory, ref int pos, long baseOffset, DiskMap disks)
     {
         var h = directory.AsSpan(pos);
         ushort versionMadeBy = BinaryPrimitives.ReadUInt16LittleEndian(h[4..]);
@@ -350,6 +395,8 @@ public sealed class ZipReader : IArchiveReader
         string name = (flags & ZipFlags.Utf8) != 0 ? Encoding.UTF8.GetString(nameBytes) : Cp437.GetString(nameBytes);
         DateTimeOffset? modified = DosDateTime.ToDateTime(date, time);
 
+        AesExtra? aes = null;
+
         // Extra fields (APPNOTE 4.5).
         int e = 0;
         while (e + 4 <= extra.Length)
@@ -374,6 +421,13 @@ public sealed class ZipReader : IArchiveReader
                     modified = ReadNtfsModified(data) ?? modified;
                     break;
 
+                case ZipExtraId.WinZipAes when data.Length >= WinZipAes.ExtraDataLength:
+                    aes = new AesExtra(
+                        BinaryPrimitives.ReadUInt16LittleEndian(data),
+                        data[4],
+                        BinaryPrimitives.ReadUInt16LittleEndian(data[5..]));
+                    break;
+
                 case ZipExtraId.UnicodePath when data.Length > 5 && data[0] == 1:
                     // Only trust it when its CRC matches the header name it replaces (APPNOTE 4.6.9).
                     if (BinaryPrimitives.ReadUInt32LittleEndian(data[1..]) == Crc32.HashToUInt32(nameBytes))
@@ -389,10 +443,9 @@ public sealed class ZipReader : IArchiveReader
 
         pos += total;
 
-        if (diskStart != 0)
-        {
-            throw new NotSupportedException("Split (multi-volume) archives are supported from Phase 2.");
-        }
+        long localHeader = disks.IsSplit
+            ? disks.ToGlobal(diskStart, localOffset, $"entry \"{name}\"")
+            : diskStart == 0 ? localOffset + baseOffset : disks.ToGlobal(diskStart, localOffset, $"entry \"{name}\"");
 
         byte host = (byte)(versionMadeBy >> 8);
         bool dosDirectory = host is 0 or 10 or 14 && (externalAttributes & 0x10) != 0;
@@ -408,11 +461,13 @@ public sealed class ZipReader : IArchiveReader
             Crc32 = crc,
             CompressedSize = compressedSize,
             UncompressedSize = uncompressedSize,
-            LocalHeaderOffset = localOffset + baseOffset,
+            LocalHeaderOffset = localHeader,
             DiskNumberStart = diskStart,
             ExternalAttributes = externalAttributes,
             LastModified = modified,
             IsDirectory = isDirectory,
+            DosTime = time,
+            Aes = aes,
         };
     }
 

@@ -1,3 +1,4 @@
+using DynaZip.Core.Security;
 using DynaZip.Core.Archives;
 using DynaZip.Core.Model;
 using DynaZip.Core.Safety;
@@ -123,7 +124,7 @@ public static class ArchiveExtractor
                 if (entry.LastModified is { } time) File.SetLastWriteTimeUtc(target, time.UtcDateTime);
                 files++;
             }
-            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException or ArchivePasswordException)
             {
                 TryDelete(temp);
                 written = before;
