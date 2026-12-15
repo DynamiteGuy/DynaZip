@@ -1,4 +1,5 @@
 using System.Globalization;
+using DynaZip.App.Logic.Services;
 using Microsoft.UI.Xaml;
 
 namespace DynaZip.App;
@@ -21,7 +22,6 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
-
         try
         {
             _window = new MainWindow();
@@ -33,12 +33,33 @@ public partial class App : Application
             throw;
         }
 
-        // "DynaZip.exe archive.zip" opens the archive (used by file associations from Phase 4).
-        string? archive = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(File.Exists);
-        if (archive is not null)
+        // Explorer menu verbs and double-clicked archives arrive on the command line; a packaged
+        // file association can also arrive as a file activation.
+        var request = LaunchRequest.Parse(Environment.GetCommandLineArgs().Skip(1).ToList());
+        if (request.Action == LaunchAction.None) request = FromFileActivation();
+        if (request.Action != LaunchAction.None)
         {
-            await _window.ViewModel.OpenArchiveAsync(archive);
+            await _window.ViewModel.RunAsync(request);
         }
+    }
+
+    private static LaunchRequest FromFileActivation()
+    {
+        try
+        {
+            var activation = Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent().GetActivatedEventArgs();
+            if (activation.Kind == Microsoft.Windows.AppLifecycle.ExtendedActivationKind.File &&
+                activation.Data is Windows.ApplicationModel.Activation.IFileActivatedEventArgs files)
+            {
+                return LaunchRequest.Parse(["open", .. files.Files.Select(f => f.Path)]);
+            }
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // Not available when running unpackaged; the command line is all there is.
+        }
+
+        return LaunchRequest.None;
     }
 }
 

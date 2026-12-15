@@ -11,7 +11,8 @@
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
-    <!-- Phase 0-3 run unpackaged; Phase 4 adds the MSIX package (needed for the Windows 11 context menu). -->
+    <!-- Unpackaged by default (CI smoke test, portable zip). CI builds the MSIX installer with
+         -p:WindowsPackageType=MSIX; package identity is what the Windows 11 Explorer menu needs. -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <!-- Builds resources.pri, which holds WinUI's control styles and theme brushes. Without it an
@@ -27,6 +28,13 @@
 
   <ItemGroup>
     <Content Include="Assets\DynaZip.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\*.png" />
+  </ItemGroup>
+
+  <!-- MSIX builds (-p:WindowsPackageType=MSIX) carry the Explorer menu DLL. CI builds it with CMake
+       for the matching architecture and passes its path in ShellExtDll. -->
+  <ItemGroup Condition="'$(ShellExtDll)' != ''">
+    <Content Include="$(ShellExtDll)" Link="DynaZip.ShellExt.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

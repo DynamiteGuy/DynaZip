@@ -82,3 +82,104 @@ jobs:
         with:
           name: test-results-${{ matrix.configuration }}
           path: '**/TestResults/*.trx'
+
+  installer:
+    # Builds the Explorer menu DLL and the MSIX installer for x64 and ARM64, signs them with a
+    # throwaway test certificate, installs the x64 one on the runner and uploads everything.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build Explorer menu DLL
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'ARM64') {
+            cmake -S src/DynaZip.ShellExt -B "build/shellext-$arch" -A $arch; if ($LASTEXITCODE -ne 0) { exit 1 }
+            cmake --build "build/shellext-$arch" --config Release; if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
+      - name: Explorer menu self-test
+        shell: pwsh
+        run: |
+          build/shellext-x64/Release/DynaZip.ShellExt.Test.exe (Resolve-Path build/shellext-x64/Release/DynaZip.ShellExt.dll)
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build MSIX packages
+        shell: pwsh
+        run: |
+          $version = "0.4.${{ github.run_number }}.0"
+          $manifest = 'src/DynaZip.App/Package.appxmanifest'
+          (Get-Content $manifest -Raw) -replace 'Version="0\.4\.0\.0"', "Version=`"$version`"" | Set-Content $manifest -NoNewline
+          New-Item -ItemType Directory dist | Out-Null
+          foreach ($arch in 'x64', 'ARM64') {
+            $rid = "win-$($arch.ToLowerInvariant())"
+            $dll = Resolve-Path "build/shellext-$arch/Release/DynaZip.ShellExt.dll"
+            dotnet build src/DynaZip.App/DynaZip.App.csproj -c Release -r $rid `
+              -p:Platform=$arch -p:SelfContained=true -p:WindowsPackageType=MSIX `
+              -p:GenerateAppxPackageOnBuild=true -p:AppxPackageSigningEnabled=false `
+              -p:AppxBundle=Never -p:UapAppxPackageBuildMode=SideloadOnly `
+              -p:AppxPackageDir="$PWD\packages\$arch\" -p:ShellExtDll="$dll"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            $msix = Get-ChildItem "packages/$arch" -Recurse -Filter *.msix | Select-Object -First 1
+            if (-not $msix) { Write-Error "No .msix was produced for $arch"; exit 1 }
+            Copy-Item $msix.FullName "dist/DynaZip_${version}_$($arch.ToLowerInvariant()).msix"
+          }
+          Get-ChildItem dist
+
+      - name: Check package contents
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($msix in Get-ChildItem dist -Filter *.msix) {
+            $zip = [IO.Compression.ZipFile]::OpenRead($msix.FullName)
+            $names = $zip.Entries.FullName
+            $zip.Dispose()
+            foreach ($need in 'DynaZip.exe', 'DynaZip.ShellExt.dll', 'AppxManifest.xml', 'resources.pri') {
+              if ($names -notcontains $need) { Write-Error "$($msix.Name) is missing $need"; exit 1 }
+            }
+          }
+
+      - name: Sign with a test certificate
+        shell: pwsh
+        run: |
+          # A new self-signed certificate every run. Only the public part (.cer) is kept; the
+          # private key is never saved, so nobody can sign anything else with it.
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=DynaZip Test' `
+            -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable `
+            -TextExtension @('2.5.29.19={text}') -NotAfter (Get-Date).AddYears(1)
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          foreach ($msix in Get-ChildItem dist -Filter *.msix) {
+            & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msix.FullName
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          Export-Certificate -Cert $cert -FilePath dist/DynaZip-Test.cer | Out-Null
+          Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey
+          Copy-Item installer/Install.ps1, installer/Uninstall.ps1, installer/README.txt dist/
+
+      - name: Install on the runner
+        shell: pwsh
+        run: |
+          Import-Certificate -FilePath dist/DynaZip-Test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $msix = Get-ChildItem dist -Filter '*_x64.msix' | Select-Object -First 1
+          Add-AppxPackage -Path $msix.FullName
+          $pkg = Get-AppxPackage -Name DynaZip
+          if (-not $pkg) { Write-Error "DynaZip did not install"; exit 1 }
+          $pkg | Format-List Name, Version, PackageFamilyName, InstallLocation
+          # Start it through its package identity, the way the Start menu does.
+          Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!App"
+          Start-Sleep -Seconds 10
+          $running = Get-Process DynaZip -ErrorAction SilentlyContinue
+          if (-not $running) { Write-Error "Packaged DynaZip did not stay running"; exit 1 }
+          $running | Stop-Process -Force
+          Remove-AppxPackage -Package $pkg.PackageFullName
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: DynaZip-installer
+          path: dist

@@ -3,7 +3,7 @@
 A file archiver for Windows 10 and 11: create and extract ZIP archives (ZIP64, AES-256, split archives),
 extract 7z, RAR, TAR and more, with drag and drop and an Explorer right-click menu.
 
-Status: **Phase 3, desktop app.** See the build plan for the roadmap.
+Status: **Phase 4, Explorer menu and installer.** See the build plan for the roadmap.
 
 ## Desktop app
 
@@ -17,6 +17,22 @@ Ctrl+E extract, Ctrl+T test.
 
 Changing an archive (add, rename, delete) writes a new copy next to it and swaps it in only when
 everything worked, so a failure or Cancel never damages the original. Split archives open read only.
+
+## Installer and Explorer menu
+
+CI builds an MSIX installer for x64 and ARM64 (the `DynaZip-installer` artifact). It adds DynaZip
+to the Start menu, makes it an app for .zip and .zipx files, and adds a **DynaZip** submenu to the
+Explorer right-click menu (in the Windows 11 main menu, not only "Show more options"):
+
+- Open with DynaZip, Extract here, Extract to "Name\" (archives)
+- Add to "Name.zip", Add to archive... (any files or folders)
+
+Test builds are signed with a throwaway `CN=DynaZip Test` certificate made fresh in each CI run;
+its private key is never saved. `installer/Install.ps1` trusts that certificate and installs the
+package for the PC's architecture. See `installer/README.txt`.
+
+The app also takes these verbs on its command line, which the menu uses:
+`DynaZip.exe [open|add|add-to-zip|extract-here|extract-to] [--list file] [paths...]`.
 
 ## Command line
 
