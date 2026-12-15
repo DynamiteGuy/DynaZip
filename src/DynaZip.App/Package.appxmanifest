@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSIX package for DynaZip. Gives the app package identity, which Windows 11 needs before it shows
+     a third-party command in the main Explorer right-click menu. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  IgnorableNamespaces="uap uap3 rescap com desktop4 desktop5">
+
+  <!-- Test builds are signed with a self-signed certificate whose subject must match Publisher. -->
+  <Identity Name="DynaZip" Publisher="CN=DynaZip Test" Version="0.4.0.0" />
+
+  <Properties>
+    <DisplayName>DynaZip</DisplayName>
+    <PublisherDisplayName>DynaZip</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="x-generate" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="$targetentrypoint$">
+      <uap:VisualElements
+        DisplayName="DynaZip"
+        Description="Create, open and extract ZIP archives."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+
+      <Extensions>
+        <!-- Double-click a .zip: DynaZip.exe "path". It shows under "Open with" and in Default apps. -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap3:FileTypeAssociation Name="dynazip.archive" Parameters="&quot;%1&quot;">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.zip</uap:FileType>
+              <uap:FileType>.zipx</uap:FileType>
+            </uap:SupportedFileTypes>
+            <uap:DisplayName>ZIP archive</uap:DisplayName>
+            <uap:Logo>Assets\FileZip.png</uap:Logo>
+            <uap:InfoTip>ZIP archive</uap:InfoTip>
+          </uap3:FileTypeAssociation>
+        </uap:Extension>
+
+        <!-- The right-click menu: one "DynaZip" entry with a submenu, for files and folders. -->
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="DynaZipMenu" Clsid="A6D73974-94B2-407D-8969-746711DC6BFC" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="DynaZipMenu" Clsid="A6D73974-94B2-407D-8969-746711DC6BFC" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+
+        <!-- The menu handler itself, a small native DLL that only builds the menu and starts the app. -->
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="DynaZip Explorer menu">
+              <com:Class Id="A6D73974-94B2-407D-8969-746711DC6BFC" Path="DynaZip.ShellExt.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

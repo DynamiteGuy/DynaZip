@@ -390,7 +390,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (target is null) return;
         var settings = await _ui.AskArchiveSettingsAsync("New archive", allowSplit: true);
         if (settings is null) return;
+        await CreateArchiveAtAsync(paths, target, settings);
+    }
 
+    /// <summary>Makes an archive at <paramref name="target"/> without asking anything, then opens it.</summary>
+    public async Task CreateArchiveAtAsync(IReadOnlyList<string> paths, string target, ArchiveSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(settings);
         await GuardAsync("Could not make the archive", async () =>
         {
             CloseReader();
@@ -526,6 +533,64 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
         });
         return result;
+    }
+
+    // ---------------------------------------------------------------- started from Explorer
+
+    /// <summary>Carries out what the app was started for: from the Explorer menu or a double-clicked archive.</summary>
+    public async Task RunAsync(LaunchRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        switch (request.Action)
+        {
+            case LaunchAction.Open:
+                await OpenArchiveAsync(request.Paths[0]);
+                break;
+            case LaunchAction.Add:
+                await CreateFromAsync(request.Paths);
+                break;
+            case LaunchAction.AddToZip:
+                await CreateArchiveAtAsync(
+                    request.Paths,
+                    LaunchRequest.ZipNameFor(request.Paths),
+                    new ArchiveSettings(System.IO.Compression.CompressionLevel.Optimal, EncryptionMethod.None, null, null));
+                break;
+            case LaunchAction.ExtractHere:
+            case LaunchAction.ExtractToFolder:
+                foreach (string archive in request.Paths.Where(p => File.Exists(p)))
+                {
+                    string folder = request.Action == LaunchAction.ExtractHere
+                        ? Path.GetDirectoryName(Path.GetFullPath(archive))!
+                        : LaunchRequest.ExtractFolderFor(archive);
+                    if (!await ExtractArchiveAsync(archive, folder)) break;
+                }
+
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Opens an archive and extracts all of it to <paramref name="folder"/>, keeping existing files.
+    /// Returns false when it failed or the user cancelled.
+    /// </summary>
+    public async Task<bool> ExtractArchiveAsync(string archivePath, string folder)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(archivePath);
+        ArgumentException.ThrowIfNullOrEmpty(folder);
+        bool done = false;
+        await GuardAsync("Extract failed", async () =>
+        {
+            await LoadAsync(archivePath, string.Empty);
+            var reader = _reader!;
+            var (ok, password) = await EnsurePasswordAsync(reader.Entries);
+            if (!ok) return;
+
+            var options = new ExtractOptions { Overwrite = OverwriteMode.Skip, Password = password };
+            var result = await RunJobAsync("Extracting", (progress, token) => ArchiveExtractor.Extract(reader, folder, options, progress, token));
+            await ReportAsync("Extracted", $"Extracted {Count(result.FilesWritten, "file")} to {folder}.", result.Issues);
+            done = true;
+        });
+        return done;
     }
 
     // ---------------------------------------------------------------- extracting and testing
