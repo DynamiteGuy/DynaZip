@@ -21,6 +21,14 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if (int.TryParse(Environment.GetEnvironmentVariable("DYNAZIP_XAMLCHECK"), out int child))
+        {
+            // Diagnostic run: load one part of the window's XAML and report.
+            CrashLog.Write("XAML check result: " + XamlCheck.Explain("MainWindow.xaml", child), null);
+            Exit();
+            return;
+        }
+
         try
         {
             _window = new MainWindow();
@@ -29,7 +37,6 @@ public partial class App : Application
         catch (Exception ex)
         {
             CrashLog.Write("Startup failed", ex);
-            CrashLog.Write("XAML check: " + XamlCheck.Explain("MainWindow.xaml"), null);
             throw;
         }
 
@@ -77,7 +84,7 @@ internal static partial class XamlCheck
     [System.Text.RegularExpressions.GeneratedRegex("\\s(Click|DragOver|Drop|DragLeave|Invoked|ItemClicked|DragItemsStarting|DragItemsCompleted|SelectionChanged|DoubleTapped|KeyDown)=\"[^\"]*\"")]
     private static partial System.Text.RegularExpressions.Regex EventAttribute();
 
-    public static string Explain(string file)
+    public static string Explain(string file, int? onlyChild = null)
     {
         string path = System.IO.Path.Combine(AppContext.BaseDirectory, "Diagnostics", file);
         if (!File.Exists(path)) return "no copy of " + file;
@@ -89,6 +96,22 @@ internal static partial class XamlCheck
         xaml = System.Text.RegularExpressions.Regex.Replace(xaml, "<Window\\b[^>]*>", "<UserControl xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" xmlns:vm=\"using:DynaZip.App.Logic.ViewModels\">");
         xaml = xaml.Replace("</Window>", "</UserControl>", StringComparison.Ordinal);
         xaml = xaml.Replace("<?xml version=\"1.0\" encoding=\"utf-8\"?>", string.Empty, StringComparison.Ordinal);
+        if (onlyChild is { } keep)
+        {
+            var doc = System.Xml.Linq.XDocument.Parse(xaml);
+            var grid = doc.Root!.Elements().First(e => e.Name.LocalName == "Grid");
+            var children = grid.Elements().ToList();
+            if (keep >= children.Count) return "no child " + keep;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (i != keep && children[i].Name.LocalName.StartsWith("Grid.", StringComparison.Ordinal) && children[i].Name.LocalName != "Grid.RowDefinitions") children[i].Remove();
+                else if (i != keep && !children[i].Name.LocalName.StartsWith("Grid.", StringComparison.Ordinal)) children[i].Remove();
+            }
+
+            xaml = doc.ToString();
+            CrashLog.Write($"XAML check child {keep}: {children[keep].Name.LocalName} {children[keep].Attribute("Grid.Row")?.Value}", null);
+        }
+
         try
         {
             Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
