@@ -13,6 +13,10 @@ public partial class App : Application
         InitializeComponent();
         UnhandledException += (_, e) => CrashLog.Write("Unhandled UI exception", e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashLog.Write("Unhandled exception", e.ExceptionObject as Exception);
+
+        // XAML parse errors carry no detail in the exception; these say which resource or binding failed.
+        DebugSettings.XamlResourceReferenceFailed += (_, e) => CrashLog.Write("XAML resource not found: " + e.Message, null);
+        DebugSettings.BindingFailed += (_, e) => CrashLog.Write("Binding failed: " + e.Message, null);
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
