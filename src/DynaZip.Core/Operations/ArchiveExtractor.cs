@@ -24,6 +24,12 @@ public sealed record ExtractOptions
 
     /// <summary>Only extract entries this returns true for. Null extracts everything.</summary>
     public Func<ArchiveEntry, bool>? Filter { get; init; }
+
+    /// <summary>
+    /// Folder inside the archive, such as "docs/2026/", whose contents are extracted directly into
+    /// the destination: "docs/2026/a.txt" becomes "a.txt". Entries outside it keep their full names.
+    /// </summary>
+    public string EntryRoot { get; init; } = string.Empty;
 }
 
 /// <summary>Outcome of an extract job.</summary>
@@ -63,7 +69,14 @@ public static class ArchiveExtractor
             progress?.Report(new OperationProgress(entry.Name, written, totalBytes, done, entries.Count));
             done++;
 
-            if (!SafeExtractPath.TryResolve(destinationFolder, entry.Name, out string target, out string? reason))
+            string relativeName = RelativeName(entry.Name, options.EntryRoot);
+            if (relativeName.Length == 0)
+            {
+                // The root folder's own entry: the destination itself.
+                continue;
+            }
+
+            if (!SafeExtractPath.TryResolve(destinationFolder, relativeName, out string target, out string? reason))
             {
                 issues.Add(new OperationIssue(entry.Name, $"Not extracted: {reason}"));
                 continue;
@@ -147,6 +160,16 @@ public static class ArchiveExtractor
 
         progress?.Report(new OperationProgress(null, written, totalBytes, entries.Count, entries.Count));
         return new ExtractResult(files, directories, written, issues);
+    }
+
+    private static string RelativeName(string name, string root)
+    {
+        if (root.Length == 0) return name;
+        string normalizedRoot = root.Replace('\\', '/').Trim('/') + "/";
+        string normalized = name.Replace('\\', '/');
+        if (normalized.StartsWith(normalizedRoot, StringComparison.Ordinal)) return normalized[normalizedRoot.Length..];
+        if (normalized == normalizedRoot.TrimEnd('/')) return string.Empty;
+        return name;
     }
 
     private static void TryDelete(string path)

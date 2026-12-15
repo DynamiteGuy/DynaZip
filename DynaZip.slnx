@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/DynaZip.App.Logic/DynaZip.App.Logic.csproj" />
     <Project Path="src/DynaZip.App/DynaZip.App.csproj">
       <Platform Project="x64" />
     </Project>

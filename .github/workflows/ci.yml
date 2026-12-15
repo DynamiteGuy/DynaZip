@@ -48,6 +48,34 @@ jobs:
           if ((Get-FileHash smoke/ours/src/a.txt).Hash -ne (Get-FileHash smoke/src/a.txt).Hash) { exit 1 }
           if ((Get-FileHash smoke/windows-extract/src/a.txt).Hash -ne (Get-FileHash smoke/src/a.txt).Hash) { exit 1 }
 
+      - name: Publish desktop app
+        if: matrix.configuration == 'Release'
+        run: dotnet publish src/DynaZip.App/DynaZip.App.csproj -c Release -r win-x64 --self-contained true -o publish/DynaZip-win-x64
+
+      - name: Desktop app starts
+        if: matrix.configuration == 'Release'
+        shell: pwsh
+        run: |
+          # Start the app on a real archive and make sure it is still running a few seconds later
+          # (a XAML or startup error would close it at once).
+          $app = Start-Process -FilePath publish/DynaZip-win-x64/DynaZip.exe -ArgumentList (Resolve-Path smoke/out.zip) -PassThru
+          Start-Sleep -Seconds 10
+          if ($app.HasExited) {
+            $log = Join-Path $env:LOCALAPPDATA "DynaZip/crash.log"
+            if (Test-Path $log) { Get-Content $log }
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-2) } -ErrorAction SilentlyContinue |
+              Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error' } | Format-List TimeCreated, ProviderName, Message
+            Write-Error "DynaZip exited early with code $($app.ExitCode)"; exit 1
+          }
+          Stop-Process -Id $app.Id -Force
+
+      - name: Upload desktop app
+        if: matrix.configuration == 'Release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: DynaZip-win-x64
+          path: publish/DynaZip-win-x64
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7

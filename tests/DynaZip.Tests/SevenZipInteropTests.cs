@@ -150,6 +150,26 @@ public class SevenZipInteropTests
     }
 
     [Fact]
+    public void SevenZip_validates_updated_archives()
+    {
+        if (!Available()) return;
+        using var temp = new TempFolder();
+        string zipPath = temp.Combine("updated.zip");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "corpus", "7zip-zipcrypto.zip"), zipPath);
+        string added = temp.WriteFile("disk/new.txt", TestData.Text(500));
+
+        ZipUpdater.Update(zipPath, new ZipUpdate
+        {
+            Add = [added],
+            Rename = new Dictionary<string, string> { ["small.txt"] = "folder/small.txt" },
+        });
+
+        var (exitCode, output) = Run("t", "-pdynazip", zipPath);
+        Assert.True(exitCode == 0, output);
+        Assert.Contains("Everything is Ok", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SevenZip_reads_our_split_sets()
     {
         if (!Available()) return;

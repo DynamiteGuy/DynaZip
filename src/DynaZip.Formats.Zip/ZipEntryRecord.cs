@@ -19,6 +19,7 @@ internal sealed class ZipEntryRecord
     public required DateTimeOffset? LastModified { get; init; }
     public required bool IsDirectory { get; init; }
     public required ushort DosTime { get; init; }
+    public ushort DosDate { get; init; }
 
     /// <summary>WinZip AES details from the 0x9901 extra field, when present.</summary>
     public AesExtra? Aes { get; init; }

@@ -11,7 +11,33 @@ public sealed record CreateOptions
 
     /// <summary>Full path of the archive being written, so it is never added to itself.</summary>
     public string? ArchivePath { get; init; }
+
+    /// <summary>Folder inside the archive to add to, such as "docs/2026/". Empty adds at the top.</summary>
+    public string EntryPrefix { get; init; } = string.Empty;
+
+    /// <summary>Write the archive index when done. False lets a caller add more entries afterwards.</summary>
+    public bool FinishArchive { get; init; } = true;
 }
+
+/// <summary>The files and folders a create job will add, found by <see cref="ArchiveCreator.Scan"/>.</summary>
+public sealed class CreatePlan
+{
+    internal CreatePlan(IReadOnlyList<CreatePlanItem> items, IReadOnlyList<OperationIssue> issues)
+    {
+        Items = items;
+        Issues = issues;
+    }
+
+    public IReadOnlyList<CreatePlanItem> Items { get; }
+
+    /// <summary>Problems found while scanning, such as missing paths or unreadable folders.</summary>
+    public IReadOnlyList<OperationIssue> Issues { get; }
+
+    public long TotalBytes => Items.Sum(i => i.Length);
+}
+
+/// <summary>One file or folder to add, with the name it gets inside the archive.</summary>
+public sealed record CreatePlanItem(string FullPath, string EntryName, bool IsDirectory, long Length, DateTimeOffset Modified);
 
 /// <summary>Outcome of a create job.</summary>
 public sealed record CreateResult(int FilesAdded, int DirectoriesAdded, long BytesRead, IReadOnlyList<OperationIssue> Issues);
@@ -19,8 +45,6 @@ public sealed record CreateResult(int FilesAdded, int DirectoriesAdded, long Byt
 /// <summary>Adds files and folders from disk to an archive.</summary>
 public static class ArchiveCreator
 {
-    private sealed record Item(string FullPath, string EntryName, bool IsDirectory, long Length, DateTimeOffset Modified);
-
     public static CreateResult Create(
         IArchiveWriter writer,
         IEnumerable<string> paths,
@@ -29,12 +53,20 @@ public static class ArchiveCreator
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(writer);
+        options ??= new CreateOptions();
+        return Create(writer, Scan(paths, options, cancellationToken), options, progress, cancellationToken);
+    }
+
+    /// <summary>Lists what <paramref name="paths"/> would add, without reading any file contents.</summary>
+    public static CreatePlan Scan(IEnumerable<string> paths, CreateOptions? options = null, CancellationToken cancellationToken = default)
+    {
         ArgumentNullException.ThrowIfNull(paths);
         options ??= new CreateOptions();
 
         var issues = new List<OperationIssue>();
         string? exclude = options.ArchivePath is null ? null : Path.GetFullPath(options.ArchivePath);
-        var items = new List<Item>();
+        string prefix = NormalizePrefix(options.EntryPrefix);
+        var items = new List<CreatePlanItem>();
 
         foreach (string path in paths)
         {
@@ -42,12 +74,12 @@ public static class ArchiveCreator
             if (File.Exists(full))
             {
                 var info = new FileInfo(full);
-                items.Add(new Item(full, info.Name, false, info.Length, info.LastWriteTimeUtc));
+                items.Add(new CreatePlanItem(full, prefix + info.Name, false, info.Length, info.LastWriteTimeUtc));
             }
             else if (Directory.Exists(full))
             {
                 var info = new DirectoryInfo(full);
-                Collect(info, info.Name, items, issues, cancellationToken);
+                Collect(info, prefix + info.Name, items, issues, cancellationToken);
             }
             else
             {
@@ -61,7 +93,33 @@ public static class ArchiveCreator
             items.RemoveAll(i => string.Equals(i.FullPath, exclude, comparison));
         }
 
-        long totalBytes = items.Sum(i => i.Length);
+        // The same file picked twice, or two picks with the same name, would collide inside the archive.
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unique = new List<CreatePlanItem>(items.Count);
+        foreach (var item in items)
+        {
+            if (seen.Add(item.EntryName)) unique.Add(item);
+            else if (!item.IsDirectory) issues.Add(new OperationIssue(item.FullPath, $"Not added: another item is already named \"{item.EntryName}\"."));
+        }
+
+        return new CreatePlan(unique, issues);
+    }
+
+    /// <summary>Adds the files and folders of a plan made by <see cref="Scan"/>.</summary>
+    public static CreateResult Create(
+        IArchiveWriter writer,
+        CreatePlan plan,
+        CreateOptions? options = null,
+        IProgress<OperationProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(plan);
+        options ??= new CreateOptions();
+
+        var items = plan.Items;
+        var issues = new List<OperationIssue>(plan.Issues);
+        long totalBytes = plan.TotalBytes;
         long processed = 0;
         int files = 0, directories = 0, done = 0;
 
@@ -103,15 +161,21 @@ public static class ArchiveCreator
             }
         }
 
-        writer.Finish();
+        if (options.FinishArchive) writer.Finish();
         progress?.Report(new OperationProgress(null, processed, totalBytes, items.Count, items.Count));
         return new CreateResult(files, directories, processed, issues);
     }
 
-    private static void Collect(DirectoryInfo directory, string entryName, List<Item> items, List<OperationIssue> issues, CancellationToken cancellationToken)
+    private static string NormalizePrefix(string prefix)
+    {
+        string normalized = prefix.Replace('\\', '/').Trim('/');
+        return normalized.Length == 0 ? string.Empty : normalized + "/";
+    }
+
+    private static void Collect(DirectoryInfo directory, string entryName, List<CreatePlanItem> items, List<OperationIssue> issues, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        items.Add(new Item(directory.FullName, entryName + "/", true, 0, directory.LastWriteTimeUtc));
+        items.Add(new CreatePlanItem(directory.FullName, entryName + "/", true, 0, directory.LastWriteTimeUtc));
 
         IEnumerable<FileSystemInfo> children;
         try
@@ -140,7 +204,7 @@ public static class ArchiveCreator
             }
             else if (child is FileInfo file)
             {
-                items.Add(new Item(file.FullName, childName, false, file.Length, file.LastWriteTimeUtc));
+                items.Add(new CreatePlanItem(file.FullName, childName, false, file.Length, file.LastWriteTimeUtc));
             }
         }
     }

@@ -16,6 +16,7 @@
     <ProjectReference Include="..\..\src\DynaZip.Core\DynaZip.Core.csproj" />
     <ProjectReference Include="..\..\src\DynaZip.Formats.Zip\DynaZip.Formats.Zip.csproj" />
     <ProjectReference Include="..\..\src\DynaZip.Formats.Other\DynaZip.Formats.Other.csproj" />
+    <ProjectReference Include="..\..\src\DynaZip.App.Logic\DynaZip.App.Logic.csproj" />
   </ItemGroup>
 
   <ItemGroup>

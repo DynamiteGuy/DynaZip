@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Everything the desktop window does that is not drawing: view models, the archive tree,
+       formatting and job handling. Plain .NET, so it is unit tested on any OS. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DynaZip.App.Logic</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DynaZip.Core\DynaZip.Core.csproj" />
+    <ProjectReference Include="..\DynaZip.Formats.Zip\DynaZip.Formats.Zip.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DynaZip.Tests" />
+  </ItemGroup>
+</Project>

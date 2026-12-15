@@ -74,7 +74,9 @@ public sealed class ZipReader : IArchiveReader
         try
         {
             IReadOnlyList<long>? diskStarts = layout == SplitArchive.Layout.Segmented ? ((ConcatenatedReadStream)stream).Starts : null;
-            return Open(stream, leaveOpen: false, diskStarts);
+            var reader = Open(stream, leaveOpen: false, diskStarts);
+            reader.IsSplit = layout != SplitArchive.Layout.OneFile;
+            return reader;
         }
         catch
         {
@@ -172,6 +174,23 @@ public sealed class ZipReader : IArchiveReader
         };
 
         return new CrcVerifyingStream(decompressed, record.Crc32, record.UncompressedSize, record.Name, checkCrc, encrypted);
+    }
+
+    /// <summary>True when the archive spans several files (.z01… or .zip.001…).</summary>
+    public bool IsSplit { get; private set; }
+
+    /// <summary>The central directory record of an entry, and a stream of its stored (still compressed and encrypted) bytes.</summary>
+    internal (ZipEntryRecord Record, Stream Data) OpenRaw(ArchiveEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (!_byEntry.TryGetValue(entry, out var record))
+        {
+            throw new ArgumentException("The entry does not belong to this archive.", nameof(entry));
+        }
+
+        if (record.IsDirectory) return (record, Stream.Null);
+        long dataStart = GetDataStart(record);
+        return (record, new SubReadStream(_stream, dataStart, record.CompressedSize));
     }
 
     /// <summary>Compression method name for display, such as "Deflate".</summary>
@@ -467,6 +486,7 @@ public sealed class ZipReader : IArchiveReader
             LastModified = modified,
             IsDirectory = isDirectory,
             DosTime = time,
+            DosDate = date,
             Aes = aes,
         };
     }
