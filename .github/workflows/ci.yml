@@ -60,7 +60,13 @@ jobs:
           # (a XAML or startup error would close it at once).
           $app = Start-Process -FilePath publish/DynaZip-win-x64/DynaZip.exe -ArgumentList (Resolve-Path smoke/out.zip) -PassThru
           Start-Sleep -Seconds 10
-          if ($app.HasExited) { Write-Error "DynaZip exited early with code $($app.ExitCode)"; exit 1 }
+          if ($app.HasExited) {
+            $log = Join-Path $env:LOCALAPPDATA "DynaZip/crash.log"
+            if (Test-Path $log) { Get-Content $log }
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-2) } -ErrorAction SilentlyContinue |
+              Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error' } | Format-List TimeCreated, ProviderName, Message
+            Write-Error "DynaZip exited early with code $($app.ExitCode)"; exit 1
+          }
           Stop-Process -Id $app.Id -Force
 
       - name: Upload desktop app

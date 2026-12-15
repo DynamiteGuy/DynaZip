@@ -19,7 +19,8 @@ public sealed partial class MainWindow : Window
         ViewModel = new MainViewModel(new WinUiInteraction(this));
         InitializeComponent();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1100, 700));
-        AppWindow.SetIcon("Assets\\DynaZip.ico");
+        string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "DynaZip.ico");
+        if (File.Exists(icon)) AppWindow.SetIcon(icon);
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         Closed += (_, _) => ViewModel.Dispose();
     }
