@@ -3,6 +3,12 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.IO.Hashing" Version="10.0.16" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\DynaZip.Core\DynaZip.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DynaZip.Tests" />
   </ItemGroup>
 </Project>

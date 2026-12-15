@@ -28,20 +28,25 @@ jobs:
         run: dotnet build DynaZip.slnx --no-restore -c ${{ matrix.configuration }}
 
       - name: Test
+        env:
+          DYNAZIP_REQUIRE_7Z: "1"
         run: dotnet test DynaZip.slnx --no-build -c ${{ matrix.configuration }} --logger "trx;LogFileName=results.trx"
 
-      - name: CLI smoke test
+      - name: CLI round trip
         shell: pwsh
         run: |
-          dotnet run --project src/DynaZip.Cli -c ${{ matrix.configuration }} --no-build -- version
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-
-      - name: 7-Zip available for interop tests
-        shell: pwsh
-        run: |
-          $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
-          if (-not $sevenZip) { $sevenZip = Get-Item "$env:ProgramFiles\7-Zip\7z.exe" -ErrorAction SilentlyContinue }
-          if ($sevenZip) { Write-Host "7-Zip found: $($sevenZip.Source ?? $sevenZip.FullName)" } else { Write-Warning "7-Zip not found; Phase 1 interop tests will need it installed" }
+          $cli = "src/DynaZip.Cli/bin/${{ matrix.configuration }}/net10.0/dynazip.dll"
+          dotnet $cli version
+          New-Item -ItemType Directory smoke/src/sub | Out-Null
+          Set-Content smoke/src/a.txt (1..5000 | ForEach-Object { "line $_" })
+          Set-Content smoke/src/sub/b.txt "hello"
+          dotnet $cli add smoke/out.zip smoke/src; if ($LASTEXITCODE -ne 0) { exit 1 }
+          dotnet $cli test smoke/out.zip; if ($LASTEXITCODE -ne 0) { exit 1 }
+          7z t smoke/out.zip; if ($LASTEXITCODE -ne 0) { exit 1 }
+          Expand-Archive smoke/out.zip smoke/windows-extract
+          dotnet $cli extract smoke/out.zip smoke/ours; if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ((Get-FileHash smoke/ours/src/a.txt).Hash -ne (Get-FileHash smoke/src/a.txt).Hash) { exit 1 }
+          if ((Get-FileHash smoke/windows-extract/src/a.txt).Hash -ne (Get-FileHash smoke/src/a.txt).Hash) { exit 1 }
 
       - name: Upload test results
         if: always()
