@@ -3,15 +3,17 @@
 A file archiver for Windows 10 and 11: create and extract ZIP archives (ZIP64, AES-256, split archives),
 extract 7z, RAR, TAR and more, with drag and drop and an Explorer right-click menu.
 
-Status: **Phase 1, ZIP engine and command line.** See the build plan for the roadmap.
+Status: **Phase 2, encryption and split archives.** See the build plan for the roadmap.
 
 ## Command line
 
 ```powershell
 dynazip add archive.zip file.txt folder\ [--level store|fast|normal|max]
-dynazip extract archive.zip [destination] [--overwrite]
+dynazip add secret.zip folder\ --encrypt aes256          # asks for the password
+dynazip add big.zip folder\ --split 700m                  # big.z01, big.z02, ... big.zip
+dynazip extract archive.zip [destination] [--overwrite] [--password pw]
 dynazip list archive.zip
-dynazip test archive.zip
+dynazip test archive.zip [--password pw]
 ```
 
 ## Layout

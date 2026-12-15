@@ -7,10 +7,16 @@ namespace DynaZip.Tests;
 
 public class ZipCorruptionTests
 {
-    private static byte[] MakeArchive(byte[] content, CompressionLevel level = CompressionLevel.Optimal, bool zip64 = false)
+    private static byte[] MakeArchive(byte[] content, CompressionLevel level = CompressionLevel.Optimal, bool zip64 = false, bool encrypt = false)
     {
         using var stream = new MemoryStream();
-        using (var writer = new ZipWriter(stream, leaveOpen: true, new ZipWriterOptions { ForceZip64 = zip64 }))
+        var options = new ZipWriterOptions
+        {
+            ForceZip64 = zip64,
+            Encryption = encrypt ? DynaZip.Core.Security.EncryptionMethod.Aes256 : DynaZip.Core.Security.EncryptionMethod.None,
+            Password = encrypt ? "pw" : null,
+        };
+        using (var writer = new ZipWriter(stream, leaveOpen: true, options))
         {
             writer.AddDirectory("dir", DateTimeOffset.Now);
             writer.AddFile("data.txt", new MemoryStream(content), DateTimeOffset.Now, level, content.Length);
@@ -73,14 +79,16 @@ public class ZipCorruptionTests
     }
 
     [Theory]
-    [InlineData(false, CompressionLevel.Optimal)]
-    [InlineData(true, CompressionLevel.Optimal)]
-    [InlineData(false, CompressionLevel.NoCompression)]
-    public void Random_damage_never_crashes_the_reader(bool zip64, CompressionLevel level)
+    [InlineData(false, CompressionLevel.Optimal, false)]
+    [InlineData(true, CompressionLevel.Optimal, false)]
+    [InlineData(false, CompressionLevel.NoCompression, false)]
+    [InlineData(false, CompressionLevel.Optimal, true)]
+    [InlineData(true, CompressionLevel.NoCompression, true)]
+    public void Random_damage_never_crashes_the_reader(bool zip64, CompressionLevel level, bool encrypt)
     {
         // A fuzz pass: any failure must surface as InvalidDataException or NotSupportedException.
         int rounds = int.TryParse(Environment.GetEnvironmentVariable("DYNAZIP_FUZZ_ROUNDS"), out int r) ? r : 5000;
-        var original = MakeArchive(TestData.Text(300), level, zip64);
+        var original = MakeArchive(TestData.Text(300), level, zip64, encrypt);
         var random = new Random(1234);
         for (int round = 0; round < rounds; round++)
         {
@@ -91,7 +99,7 @@ public class ZipCorruptionTests
             try
             {
                 using var reader = ZipReader.Open(new MemoryStream(bytes));
-                ArchiveTester.Test(reader);
+                ArchiveTester.Test(reader, encrypt ? "pw" : null);
             }
             catch (Exception ex) when (ex is InvalidDataException or NotSupportedException)
             {
