@@ -83,28 +83,43 @@ int wmain(int argc, wchar_t** argv)
 {
     if (argc < 2)
     {
-        wprintf(L"usage: DynaZip.ShellExt.Test <path to DynaZip.ShellExt.dll>\n");
+        wprintf(L"usage: DynaZip.ShellExt.Test <path to DynaZip.ShellExt.dll | --installed>\n");
         return 2;
     }
 
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 3;
-    HMODULE dll = LoadLibraryW(argv[1]);
-    Check(dll != nullptr, L"DLL loads");
-    if (dll == nullptr) return 1;
-
-    auto getClassObject = reinterpret_cast<GetClassObject>(reinterpret_cast<void*>(GetProcAddress(dll, "DllGetClassObject")));
-    Check(getClassObject != nullptr, L"DllGetClassObject is exported");
-    if (getClassObject == nullptr) return 1;
-
-    IClassFactory* factory = nullptr;
-    Check(SUCCEEDED(getClassObject(CLSID_DynaZipMenu, IID_PPV_ARGS(&factory))), L"class factory for the menu CLSID");
-    IUnknown* other = nullptr;
-    Check(getClassObject(IID_IUnknown, IID_PPV_ARGS(&other)) == CLASS_E_CLASSNOTAVAILABLE, L"other CLSIDs are refused");
-    if (factory == nullptr) return 1;
-
     IExplorerCommand* root = nullptr;
-    Check(SUCCEEDED(factory->CreateInstance(nullptr, IID_PPV_ARGS(&root))), L"creates the root command");
-    if (root == nullptr) return 1;
+    HMODULE dll = nullptr;
+    if (std::wstring(argv[1]) == L"--installed")
+    {
+        // The installed package: COM starts the DLL in its surrogate process from the package
+        // registration, exactly as Explorer does.
+        HRESULT hr = CoCreateInstance(CLSID_DynaZipMenu, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&root));
+        wchar_t code[32];
+        swprintf_s(code, L"0x%08lX", static_cast<unsigned long>(hr));
+        Check(SUCCEEDED(hr), std::wstring(L"package registration activates the menu (") + code + L")");
+        if (root == nullptr) return 1;
+    }
+    else
+    {
+        dll = LoadLibraryW(argv[1]);
+        Check(dll != nullptr, L"DLL loads");
+        if (dll == nullptr) return 1;
+
+        auto getClassObject = reinterpret_cast<GetClassObject>(reinterpret_cast<void*>(GetProcAddress(dll, "DllGetClassObject")));
+        Check(getClassObject != nullptr, L"DllGetClassObject is exported");
+        if (getClassObject == nullptr) return 1;
+
+        IClassFactory* factory = nullptr;
+        Check(SUCCEEDED(getClassObject(CLSID_DynaZipMenu, IID_PPV_ARGS(&factory))), L"class factory for the menu CLSID");
+        IUnknown* other = nullptr;
+        Check(getClassObject(IID_IUnknown, IID_PPV_ARGS(&other)) == CLASS_E_CLASSNOTAVAILABLE, L"other CLSIDs are refused");
+        if (factory == nullptr) return 1;
+
+        Check(SUCCEEDED(factory->CreateInstance(nullptr, IID_PPV_ARGS(&root))), L"creates the root command");
+        factory->Release();
+        if (root == nullptr) return 1;
+    }
 
     LPWSTR title = nullptr;
     root->GetTitle(nullptr, &title);
@@ -156,9 +171,12 @@ int wmain(int argc, wchar_t** argv)
     }
 
     root->Release();
-    using CanUnload = HRESULT(STDAPICALLTYPE*)();
-    auto canUnload = reinterpret_cast<CanUnload>(reinterpret_cast<void*>(GetProcAddress(dll, "DllCanUnloadNow")));
-    Check(canUnload != nullptr && canUnload() == S_OK, L"no objects leak (DllCanUnloadNow)");
+    if (dll != nullptr)
+    {
+        using CanUnload = HRESULT(STDAPICALLTYPE*)();
+        auto canUnload = reinterpret_cast<CanUnload>(reinterpret_cast<void*>(GetProcAddress(dll, "DllCanUnloadNow")));
+        Check(canUnload != nullptr && canUnload() == S_OK, L"no objects leak (DllCanUnloadNow)");
+    }
 
     for (const auto& path : {report, notes, photos, split}) DeleteFileW(path.c_str());
     RemoveDirectoryW(folder.c_str());

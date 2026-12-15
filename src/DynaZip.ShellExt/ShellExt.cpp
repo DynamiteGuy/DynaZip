@@ -285,10 +285,11 @@ namespace
             return E_NOTIMPL;
         }
 
+        // No canonical name: Explorer may merge commands that report the same one.
         IFACEMETHODIMP GetCanonicalName(GUID* name) override
         {
             *name = GUID_NULL;
-            return S_OK;
+            return E_NOTIMPL;
         }
 
     private:
