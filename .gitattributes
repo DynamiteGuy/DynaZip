@@ -1,0 +1,6 @@
+* text=auto
+*.cs text eol=crlf
+*.xaml text eol=crlf
+*.zip binary
+*.7z binary
+*.rar binary
