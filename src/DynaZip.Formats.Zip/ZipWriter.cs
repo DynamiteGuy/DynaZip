@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.IO.Hashing;
 using System.Text;
 using DynaZip.Core.Archives;
+using DynaZip.Core.Model;
 using DynaZip.Core.Security;
 using DynaZip.Formats.Zip.Crypto;
 using DynaZip.Formats.Zip.IO;
@@ -61,6 +62,8 @@ public sealed class ZipWriter : IArchiveWriter
         public required ZipFlags Flags { get; init; }
         public required ushort Method { get; set; }
         public required byte? AesStrength { get; init; }
+        public ushort AesVendorVersion { get; init; } = WinZipAes.VendorAe2;
+        public ushort MinVersionNeeded { get; init; }
         public required ushort DosDate { get; init; }
         public required ushort DosTime { get; init; }
         public required long FileTime { get; init; }
@@ -188,6 +191,117 @@ public sealed class ZipWriter : IArchiveWriter
                 $"\"{normalized}\" grew past 4 GiB but was started without ZIP64. Pass an accurate size hint.");
         }
 
+        PatchLocalSizes(entry, end);
+    }
+
+    /// <summary>
+    /// Copies an entry from another ZIP archive without decompressing or decrypting it, optionally
+    /// under a new name. Encrypted entries stay encrypted with their original password.
+    /// </summary>
+    public void CopyEntryFrom(
+        ZipReader source,
+        ArchiveEntry entry,
+        string? newName = null,
+        IProgress<long>? bytesCopied = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var (record, data) = source.OpenRaw(entry);
+        using (data)
+        {
+            if ((record.Flags & ZipFlags.StrongEncryption) != 0)
+            {
+                throw new NotSupportedException($"\"{record.Name}\" uses PKWARE strong encryption, which DynaZip cannot copy.");
+            }
+
+            string name = NormalizeName(newName ?? record.Name);
+            if (record.IsDirectory && !name.EndsWith('/')) name += "/";
+            if (!record.IsDirectory && name.EndsWith('/'))
+            {
+                throw new ArgumentException("A file name cannot end with '/'.", nameof(newName));
+            }
+
+            bool zip64 = _options.ForceZip64 ||
+                         record.CompressedSize >= ZipLimits.Zip64LocalThreshold ||
+                         record.UncompressedSize >= ZipLimits.Zip64LocalThreshold;
+
+            // ZipCrypto checks its password against the DOS time when bit 3 is set, so the bit and the time are kept.
+            var keptFlags = record.Flags & (ZipFlags.Encrypted | ZipFlags.DataDescriptor);
+            byte host = (byte)(record.VersionMadeBy >> 8);
+            uint attributes = host is 0 or 10 or 14
+                ? record.ExternalAttributes & 0xFFFF
+                : record.IsDirectory ? 0x10u : 0x20u;
+            DateTimeOffset modified = record.LastModified ?? DosDateTime.ToDateTime(record.DosDate, record.DosTime) ?? DateTimeOffset.UnixEpoch;
+
+            var pending = WriteLocalHeader(
+                name,
+                record.ActualMethod,
+                record.Aes?.Strength,
+                modified,
+                zip64,
+                attributes,
+                out long dataStart,
+                keptFlags,
+                (record.DosDate, record.DosTime),
+                record.Aes?.VendorVersion ?? WinZipAes.VendorAe2,
+                (ushort)(record.VersionNeeded & 0xFF));
+
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+            try
+            {
+                int read;
+                while ((read = data.Read(buffer, 0, BufferSize)) > 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    _output.Write(buffer, 0, read);
+                    bytesCopied?.Report(read);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
+            long end = _output.Position;
+            if (end - dataStart != record.CompressedSize)
+            {
+                throw new InvalidDataException($"\"{record.Name}\" is shorter than the archive says.");
+            }
+
+            pending.Crc = record.Crc32;
+            pending.CompressedSize = record.CompressedSize;
+            pending.UncompressedSize = record.UncompressedSize;
+
+            if ((keptFlags & ZipFlags.DataDescriptor) != 0)
+            {
+                // Bit 3: the local header keeps zeros and a data descriptor follows the data (APPNOTE 4.3.9).
+                int length = zip64 ? 24 : 16;
+                EnsureContiguous(length);
+                Span<byte> descriptor = stackalloc byte[24];
+                BinaryPrimitives.WriteUInt32LittleEndian(descriptor, ZipSignatures.DataDescriptor);
+                BinaryPrimitives.WriteUInt32LittleEndian(descriptor[4..], pending.Crc);
+                if (zip64)
+                {
+                    BinaryPrimitives.WriteInt64LittleEndian(descriptor[8..], pending.CompressedSize);
+                    BinaryPrimitives.WriteInt64LittleEndian(descriptor[16..], pending.UncompressedSize);
+                }
+                else
+                {
+                    BinaryPrimitives.WriteUInt32LittleEndian(descriptor[8..], (uint)pending.CompressedSize);
+                    BinaryPrimitives.WriteUInt32LittleEndian(descriptor[12..], (uint)pending.UncompressedSize);
+                }
+
+                _output.Write(descriptor[..length]);
+            }
+            else
+            {
+                PatchLocalSizes(pending, end);
+            }
+        }
+    }
+
+    private void PatchLocalSizes(PendingEntry entry, long end)
+    {
         // Patch CRC and sizes into the local header (APPNOTE 4.3.7).
         Span<byte> patch = stackalloc byte[12];
         BinaryPrimitives.WriteUInt32LittleEndian(patch, entry.Crc);
@@ -383,7 +497,18 @@ public sealed class ZipWriter : IArchiveWriter
         return normalized;
     }
 
-    private PendingEntry WriteLocalHeader(string name, ushort method, byte? aesStrength, DateTimeOffset modified, bool zip64, uint attributes, out long dataStart)
+    private PendingEntry WriteLocalHeader(
+        string name,
+        ushort method,
+        byte? aesStrength,
+        DateTimeOffset modified,
+        bool zip64,
+        uint attributes,
+        out long dataStart,
+        ZipFlags copiedFlags = ZipFlags.None,
+        (ushort Date, ushort Time)? dos = null,
+        ushort aesVendorVersion = WinZipAes.VendorAe2,
+        ushort minVersionNeeded = 0)
     {
         bool ascii = name.All(c => c < 128);
         byte[] nameBytes = Encoding.UTF8.GetBytes(name);
@@ -395,8 +520,8 @@ public sealed class ZipWriter : IArchiveWriter
         int extraLength = NtfsExtraSize + (zip64 ? Zip64LocalExtraSize : 0) + (aesStrength is null ? 0 : AesExtraSize);
         EnsureContiguous(LocalHeaderSize + nameBytes.Length + extraLength);
 
-        var flags = (ascii ? ZipFlags.None : ZipFlags.Utf8) | (aesStrength is null ? ZipFlags.None : ZipFlags.Encrypted);
-        var (dosDate, dosTime) = DosDateTime.FromDateTime(modified);
+        var flags = (ascii ? ZipFlags.None : ZipFlags.Utf8) | (aesStrength is null ? ZipFlags.None : ZipFlags.Encrypted) | copiedFlags;
+        var (dosDate, dosTime) = dos ?? DosDateTime.FromDateTime(modified);
         long offset = _output.Position;
         var (disk, diskOffset) = Locate(offset);
         var entry = new PendingEntry
@@ -405,6 +530,8 @@ public sealed class ZipWriter : IArchiveWriter
             Flags = flags,
             Method = method,
             AesStrength = aesStrength,
+            AesVendorVersion = aesVendorVersion,
+            MinVersionNeeded = minVersionNeeded,
             DosDate = dosDate,
             DosTime = dosTime,
             FileTime = modified.ToFileTime(),
@@ -417,7 +544,7 @@ public sealed class ZipWriter : IArchiveWriter
 
         Span<byte> header = stackalloc byte[LocalHeaderSize];
         BinaryPrimitives.WriteUInt32LittleEndian(header, ZipSignatures.LocalFileHeader);
-        BinaryPrimitives.WriteUInt16LittleEndian(header[4..], VersionNeeded(method, zip64));
+        BinaryPrimitives.WriteUInt16LittleEndian(header[4..], Math.Max(VersionNeeded(method, zip64), minVersionNeeded));
         BinaryPrimitives.WriteUInt16LittleEndian(header[6..], (ushort)flags);
         BinaryPrimitives.WriteUInt16LittleEndian(header[8..], entry.HeaderMethod);
         BinaryPrimitives.WriteUInt16LittleEndian(header[10..], dosTime);
@@ -439,7 +566,7 @@ public sealed class ZipWriter : IArchiveWriter
             _output.Write(z);
         }
 
-        if (aesStrength is { } strength) WriteAesExtra(strength, method);
+        if (aesStrength is { } strength) WriteAesExtra(strength, method, aesVendorVersion);
         WriteNtfsExtra(entry.FileTime);
 
         dataStart = _output.Position;
@@ -473,7 +600,7 @@ public sealed class ZipWriter : IArchiveWriter
         Span<byte> header = stackalloc byte[CentralHeaderSize];
         BinaryPrimitives.WriteUInt32LittleEndian(header, ZipSignatures.CentralDirectoryHeader);
         BinaryPrimitives.WriteUInt16LittleEndian(header[4..], ZipLimits.VersionMadeBy);
-        BinaryPrimitives.WriteUInt16LittleEndian(header[6..], VersionNeeded(entry.Method, zip64));
+        BinaryPrimitives.WriteUInt16LittleEndian(header[6..], Math.Max(VersionNeeded(entry.Method, zip64), entry.MinVersionNeeded));
         BinaryPrimitives.WriteUInt16LittleEndian(header[8..], (ushort)entry.Flags);
         BinaryPrimitives.WriteUInt16LittleEndian(header[10..], entry.HeaderMethod);
         BinaryPrimitives.WriteUInt16LittleEndian(header[12..], entry.DosTime);
@@ -504,17 +631,17 @@ public sealed class ZipWriter : IArchiveWriter
             _output.Write(z);
         }
 
-        if (entry.AesStrength is { } strength) WriteAesExtra(strength, entry.Method);
+        if (entry.AesStrength is { } strength) WriteAesExtra(strength, entry.Method, entry.AesVendorVersion);
         WriteNtfsExtra(entry.FileTime);
     }
 
-    private void WriteAesExtra(byte strength, ushort actualMethod)
+    private void WriteAesExtra(byte strength, ushort actualMethod, ushort vendorVersion)
     {
         // WinZip AES extra field: vendor version (AE-2), vendor ID "AE", strength, actual method.
         Span<byte> aes = stackalloc byte[AesExtraSize];
         BinaryPrimitives.WriteUInt16LittleEndian(aes, ZipExtraId.WinZipAes);
         BinaryPrimitives.WriteUInt16LittleEndian(aes[2..], WinZipAes.ExtraDataLength);
-        BinaryPrimitives.WriteUInt16LittleEndian(aes[4..], WinZipAes.VendorAe2);
+        BinaryPrimitives.WriteUInt16LittleEndian(aes[4..], vendorVersion);
         BinaryPrimitives.WriteUInt16LittleEndian(aes[6..], WinZipAes.VendorId);
         aes[8] = strength;
         BinaryPrimitives.WriteUInt16LittleEndian(aes[9..], actualMethod);

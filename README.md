@@ -3,7 +3,20 @@
 A file archiver for Windows 10 and 11: create and extract ZIP archives (ZIP64, AES-256, split archives),
 extract 7z, RAR, TAR and more, with drag and drop and an Explorer right-click menu.
 
-Status: **Phase 2, encryption and split archives.** See the build plan for the roadmap.
+Status: **Phase 3, desktop app.** See the build plan for the roadmap.
+
+## Desktop app
+
+Open an archive and browse it like a folder. Drop files on the window to make a new archive, or
+to add them to the one that is open (into the folder you are looking at). Drag files out to
+Explorer to extract them. Extract, Test, Rename and Delete work on the selection, with progress,
+speed, time left and Cancel for every job. Encrypted archives ask for the password once.
+
+Keys: Enter opens, Backspace goes up, F2 renames, Del deletes, Ctrl+N new, Ctrl+O open,
+Ctrl+E extract, Ctrl+T test.
+
+Changing an archive (add, rename, delete) writes a new copy next to it and swaps it in only when
+everything worked, so a failure or Cancel never damages the original. Split archives open read only.
 
 ## Command line
 
@@ -24,7 +37,8 @@ dynazip test archive.zip [--password pw]
 | `src/DynaZip.Formats.Zip` | Our ZIP engine, written from PKWARE APPNOTE and the AE-2 AES spec |
 | `src/DynaZip.Formats.Other` | Adapter over SharpCompress and ZstdSharp (Phase 5) |
 | `src/DynaZip.Cli` | `dynazip` command line |
-| `src/DynaZip.App` | WinUI 3 desktop app |
+| `src/DynaZip.App` | WinUI 3 desktop app (window, dialogs, drag and drop) |
+| `src/DynaZip.App.Logic` | The app's view models and folder tree, unit tested without a window |
 | `src/DynaZip.ShellExt` | C++ Explorer menu DLL (Phase 4) |
 | `tests/DynaZip.Tests` | Unit, round-trip and interop tests |
 
