@@ -11,8 +11,8 @@ internal sealed class WinZipAesReadStream : Stream
 {
     private readonly Stream _inner;
     private readonly string _entryName;
-    private readonly AesCtrTransform _ctr;
-    private readonly IncrementalHash _hmac;
+    private readonly AesCtrTransform _ctr = null!;
+    private readonly IncrementalHash _hmac = null!;
     private long _remaining;
     private bool _authenticated;
 
@@ -27,15 +27,25 @@ internal sealed class WinZipAesReadStream : Stream
 
         Span<byte> header = stackalloc byte[saltLength + WinZipAes.VerifierLength];
         inner.ReadExactly(header);
-        var (aesKey, macKey, verifier) = WinZipAes.DeriveKeys(password, header[..saltLength], strength);
-        if (!CryptographicOperations.FixedTimeEquals(verifier, header[saltLength..]))
+        byte[] salt = header[..saltLength].ToArray();
+        byte[] stored = header[saltLength..].ToArray();
+        foreach (var (encodingName, bytes) in WinZipAes.PasswordCandidates(password))
         {
-            throw new ArchivePasswordException(entryName, PasswordProblem.Incorrect);
+            var (aesKey, macKey, verifier) = WinZipAes.DeriveKeys(bytes, salt, strength);
+            if (CryptographicOperations.FixedTimeEquals(verifier, stored))
+            {
+                _ctr = new AesCtrTransform(aesKey);
+                _hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA1, macKey);
+                PasswordEncoding = encodingName;
+                return;
+            }
         }
 
-        _ctr = new AesCtrTransform(aesKey);
-        _hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA1, macKey);
+        throw new ArchivePasswordException(entryName, PasswordProblem.Incorrect);
     }
+
+    /// <summary>Which password encoding matched, for diagnostics.</summary>
+    public string PasswordEncoding { get; } = string.Empty;
 
     public override bool CanRead => true;
     public override bool CanSeek => false;

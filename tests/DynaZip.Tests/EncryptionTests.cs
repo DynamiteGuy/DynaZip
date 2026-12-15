@@ -137,6 +137,37 @@ public class EncryptionTests
         Assert.Empty(Directory.GetFiles(temp.Combine("out"), "*", SearchOption.AllDirectories));
     }
 
+    [Theory]
+    [InlineData(1252)]
+    [InlineData(437)]
+    [InlineData(65001)]
+    public void Reads_aes_passwords_encoded_in_a_code_page(int codePage)
+    {
+        // Other tools encode non-ASCII AES passwords in the Windows ANSI or OEM code page.
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        const string password = "Pässwörd 123";
+        var data = Encoding.ASCII.GetBytes("code page test");
+        using var stream = new MemoryStream();
+        using (var writer = new ZipWriter(stream, leaveOpen: true, new ZipWriterOptions
+        {
+            Encryption = EncryptionMethod.Aes256,
+            Password = password,
+            PasswordEncoding = Encoding.GetEncoding(codePage),
+        }))
+        {
+            writer.AddFile("a.txt", new MemoryStream(data), DateTimeOffset.Now, CompressionLevel.Optimal, data.Length);
+            writer.Finish();
+        }
+
+        stream.Position = 0;
+        using var reader = ZipReader.Open(stream);
+        using var entry = reader.OpenEntry(reader.Entries[0], password);
+        using var copy = new MemoryStream();
+        entry.CopyTo(copy);
+        Assert.Equal(data, copy.ToArray());
+        Assert.Throws<ArchivePasswordException>(() => reader.OpenEntry(reader.Entries[0], "Passwörd 123").ReadByte());
+    }
+
     [Fact]
     public void Writer_requires_a_password_for_encryption()
     {

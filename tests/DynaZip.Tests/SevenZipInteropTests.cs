@@ -111,7 +111,10 @@ public class SevenZipInteropTests
         if (!Available()) return;
         using var temp = new TempFolder();
         string zipPath = temp.Combine("aes.zip");
-        const string password = "Pässwörd 123";
+        // ASCII on purpose: for non-ASCII AES passwords 7-Zip on Windows uses the system code
+        // page, while DynaZip writes UTF-8 (the same on every machine). 7-Zip also refuses to
+        // create ZIP archives with non-ASCII passwords. EncryptionTests covers reading those.
+        const string password = "S3cret pass 123!";
         using (var writer = ZipWriter.Create(zipPath, new ZipWriterOptions { Encryption = method, Password = password }))
         {
             var text = TestData.Text(4000);

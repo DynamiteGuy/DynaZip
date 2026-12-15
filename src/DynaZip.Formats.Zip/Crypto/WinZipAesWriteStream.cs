@@ -15,7 +15,7 @@ internal sealed class WinZipAesWriteStream : Stream
     private readonly IncrementalHash _hmac;
     private bool _closed;
 
-    public WinZipAesWriteStream(Stream output, string password, byte strength)
+    public WinZipAesWriteStream(Stream output, byte[] password, byte strength)
     {
         _output = output;
         byte[] salt = RandomNumberGenerator.GetBytes(WinZipAes.SaltLength(strength));

@@ -24,6 +24,9 @@ public sealed record ZipWriterOptions
 
     /// <summary>Password used when <see cref="Encryption"/> is not <see cref="EncryptionMethod.None"/>.</summary>
     public string? Password { get; init; }
+
+    /// <summary>Test hook: encode the AES password with this instead of UTF-8, to mimic other tools.</summary>
+    internal System.Text.Encoding? PasswordEncoding { get; init; }
 }
 
 /// <summary>
@@ -313,7 +316,7 @@ public sealed class ZipWriter : IArchiveWriter
         try
         {
             using Stream encrypted = _aesStrength is { } strength
-                ? new WinZipAesWriteStream(new NonClosingStream(_output), _options.Password!, strength)
+                ? new WinZipAesWriteStream(new NonClosingStream(_output), (_options.PasswordEncoding ?? System.Text.Encoding.UTF8).GetBytes(_options.Password!), strength)
                 : new NonClosingStream(_output);
             using (Stream sink = method == ZipMethod.Stored ? new NonClosingStream(encrypted) : new DeflateStream(encrypted, level, leaveOpen: true))
             {

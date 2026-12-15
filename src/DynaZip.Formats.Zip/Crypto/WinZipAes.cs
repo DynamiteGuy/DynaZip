@@ -31,13 +31,62 @@ internal static class WinZipAes
     /// <summary>Bytes the encryption adds to an entry's data: salt, verifier and authentication code.</summary>
     public static int Overhead(byte strength) => SaltLength(strength) + VerifierLength + AuthCodeLength;
 
-    /// <summary>Password bytes. WinZip and 7-Zip use UTF-8 for AES passwords.</summary>
+    /// <summary>Password bytes DynaZip writes with: UTF-8, which reads the same on every system.</summary>
     public static byte[] PasswordBytes(string password) => Encoding.UTF8.GetBytes(password);
 
-    public static (byte[] AesKey, byte[] MacKey, byte[] Verifier) DeriveKeys(string password, ReadOnlySpan<byte> salt, byte strength)
+    /// <summary>
+    /// Encodings to try when reading. The spec does not fix one, and tools differ for non-ASCII
+    /// passwords: some use UTF-8, others the Windows OEM or ANSI code page. ASCII passwords are
+    /// the same in all of them. A wrong guess fails the 2-byte verifier (or, rarely, the HMAC).
+    /// </summary>
+    public static IEnumerable<(string Name, byte[] Bytes)> PasswordCandidates(string password)
+    {
+        var seen = new List<byte[]>();
+        foreach (var (name, encoding) in CandidateEncodings())
+        {
+            byte[] bytes;
+            try
+            {
+                bytes = encoding.GetBytes(password);
+            }
+            catch (EncoderFallbackException)
+            {
+                continue;
+            }
+
+            if (seen.Any(b => b.AsSpan().SequenceEqual(bytes))) continue;
+            seen.Add(bytes);
+            yield return (name, bytes);
+        }
+    }
+
+    private static IEnumerable<(string Name, Encoding Encoding)> CandidateEncodings()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        yield return ("UTF-8", Encoding.UTF8);
+        var text = System.Globalization.CultureInfo.CurrentCulture.TextInfo;
+        foreach (int codePage in new[] { text.ANSICodePage, text.OEMCodePage, 1252, 437 }.Distinct())
+        {
+            Encoding? encoding = null;
+            try
+            {
+                encoding = Encoding.GetEncoding(codePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+            {
+            }
+
+            if (encoding is not null) yield return ($"code page {codePage}", encoding);
+        }
+    }
+
+    public static (byte[] AesKey, byte[] MacKey, byte[] Verifier) DeriveKeys(string password, ReadOnlySpan<byte> salt, byte strength) =>
+        DeriveKeys(PasswordBytes(password), salt, strength);
+
+    public static (byte[] AesKey, byte[] MacKey, byte[] Verifier) DeriveKeys(byte[] password, ReadOnlySpan<byte> salt, byte strength)
     {
         int keyLength = KeyLength(strength);
-        byte[] derived = Rfc2898DeriveBytes.Pbkdf2(PasswordBytes(password), salt, Iterations, HashAlgorithmName.SHA1, 2 * keyLength + VerifierLength);
+        byte[] derived = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA1, 2 * keyLength + VerifierLength);
         return (derived[..keyLength], derived[keyLength..(2 * keyLength)], derived[(2 * keyLength)..]);
     }
 }
