@@ -29,6 +29,7 @@ public partial class App : Application
         catch (Exception ex)
         {
             CrashLog.Write("Startup failed", ex);
+            CrashLog.Write("XAML check: " + XamlCheck.Explain("MainWindow.xaml"), null);
             throw;
         }
 
@@ -59,6 +60,43 @@ internal static class CrashLog
         }
         catch (UnauthorizedAccessException)
         {
+        }
+    }
+}
+
+/// <summary>
+/// Explains a XAML load failure. Compiled XAML errors only say "XAML parsing failed", so this
+/// loads a copy of the page through XamlReader (without x:Bind and event handlers), whose
+/// errors give the line and the reason.
+/// </summary>
+internal static partial class XamlCheck
+{
+    [System.Text.RegularExpressions.GeneratedRegex("\\s[A-Za-z.]+=\"\\{x:Bind[^\"]*\"")]
+    private static partial System.Text.RegularExpressions.Regex BindAttribute();
+
+    [System.Text.RegularExpressions.GeneratedRegex("\\s(Click|DragOver|Drop|DragLeave|Invoked|ItemClicked|DragItemsStarting|DragItemsCompleted|SelectionChanged|DoubleTapped|KeyDown)=\"[^\"]*\"")]
+    private static partial System.Text.RegularExpressions.Regex EventAttribute();
+
+    public static string Explain(string file)
+    {
+        string path = System.IO.Path.Combine(AppContext.BaseDirectory, "Diagnostics", file);
+        if (!File.Exists(path)) return "no copy of " + file;
+        string xaml = File.ReadAllText(path);
+        xaml = BindAttribute().Replace(xaml, string.Empty);
+        xaml = EventAttribute().Replace(xaml, string.Empty);
+        xaml = xaml.Replace(" x:DataType=\"vm:EntryItem\"", string.Empty, StringComparison.Ordinal);
+        xaml = System.Text.RegularExpressions.Regex.Replace(xaml, "<Window.SystemBackdrop>.*?</Window.SystemBackdrop>", string.Empty, System.Text.RegularExpressions.RegexOptions.Singleline);
+        xaml = System.Text.RegularExpressions.Regex.Replace(xaml, "<Window\\b[^>]*>", "<UserControl xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" xmlns:vm=\"using:DynaZip.App.Logic.ViewModels\">");
+        xaml = xaml.Replace("</Window>", "</UserControl>", StringComparison.Ordinal);
+        xaml = xaml.Replace("<?xml version=\"1.0\" encoding=\"utf-8\"?>", string.Empty, StringComparison.Ordinal);
+        try
+        {
+            Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
+            return "loads fine through XamlReader";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return ex.Message;
         }
     }
 }

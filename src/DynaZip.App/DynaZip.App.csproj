@@ -24,6 +24,8 @@
 
   <ItemGroup>
     <Content Include="Assets\DynaZip.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Temporary: a plain copy of the window's XAML so a startup failure can say which line is wrong. -->
+    <None Include="MainWindow.xaml" Link="Diagnostics\MainWindow.xaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
