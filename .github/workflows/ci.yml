@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore DynaZip.slnx
+
+      - name: Build
+        run: dotnet build DynaZip.slnx --no-restore -c ${{ matrix.configuration }}
+
+      - name: Test
+        run: dotnet test DynaZip.slnx --no-build -c ${{ matrix.configuration }} --logger "trx;LogFileName=results.trx"
+
+      - name: CLI smoke test
+        shell: pwsh
+        run: |
+          dotnet run --project src/DynaZip.Cli -c ${{ matrix.configuration }} --no-build -- version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: 7-Zip available for interop tests
+        shell: pwsh
+        run: |
+          $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
+          if (-not $sevenZip) { $sevenZip = Get-Item "$env:ProgramFiles\7-Zip\7z.exe" -ErrorAction SilentlyContinue }
+          if ($sevenZip) { Write-Host "7-Zip found: $($sevenZip.Source ?? $sevenZip.FullName)" } else { Write-Warning "7-Zip not found; Phase 1 interop tests will need it installed" }
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-${{ matrix.configuration }}
+          path: '**/TestResults/*.trx'

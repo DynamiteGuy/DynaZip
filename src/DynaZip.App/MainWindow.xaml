@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="DynaZip.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="DynaZip">
+  <Window.SystemBackdrop>
+    <MicaBackdrop />
+  </Window.SystemBackdrop>
+
+  <Grid Padding="32" RowSpacing="12" AllowDrop="True">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+    <TextBlock Text="DynaZip" Style="{StaticResource TitleTextBlockStyle}" />
+    <TextBlock Grid.Row="1" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+               Text="Phase 0 skeleton. Open, create and extract arrive in Phase 3." />
+    <Border Grid.Row="2" Margin="0,12,0,0" CornerRadius="8" BorderThickness="2"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+      <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center"
+                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                 Text="Drop files or archives here" />
+    </Border>
+  </Grid>
+</Window>
