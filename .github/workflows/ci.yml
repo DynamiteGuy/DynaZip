@@ -65,15 +65,6 @@ jobs:
             if (Test-Path $log) { Get-Content $log }
             Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-2) } -ErrorAction SilentlyContinue |
               Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error' } | Format-List TimeCreated, ProviderName, Message
-            # Temporary: load each part of the window on its own to find the one that fails.
-            foreach ($i in 0..12) {
-              $env:DYNAZIP_XAMLCHECK = "$i"
-              $p = Start-Process -FilePath publish/DynaZip-win-x64/DynaZip.exe -PassThru
-              if (-not $p.WaitForExit(20000)) { Stop-Process -Id $p.Id -Force; "part $i hung" }
-              else { "part $i exit code $($p.ExitCode)" }
-            }
-            Remove-Item Env:DYNAZIP_XAMLCHECK
-            if (Test-Path $log) { Get-Content $log | Select-String "XAML check" }
             Write-Error "DynaZip exited early with code $($app.ExitCode)"; exit 1
           }
           Stop-Process -Id $app.Id -Force

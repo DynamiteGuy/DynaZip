@@ -14,6 +14,9 @@
     <!-- Phase 0-3 run unpackaged; Phase 4 adds the MSIX package (needed for the Windows 11 context menu). -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- Builds resources.pri, which holds WinUI's control styles and theme brushes. Without it an
+         unpackaged app fails at startup with "XAML parsing failed". -->
+    <EnableMsixTooling>true</EnableMsixTooling>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,8 +27,6 @@
 
   <ItemGroup>
     <Content Include="Assets\DynaZip.ico" CopyToOutputDirectory="PreserveNewest" />
-    <!-- Temporary: a plain copy of the window's XAML so a startup failure can say which line is wrong. -->
-    <None Include="MainWindow.xaml" Link="Diagnostics\MainWindow.xaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
