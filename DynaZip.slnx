@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DynaZip.App/DynaZip.App.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/DynaZip.Cli/DynaZip.Cli.csproj" />
+    <Project Path="src/DynaZip.Core/DynaZip.Core.csproj" />
+    <Project Path="src/DynaZip.Formats.Other/DynaZip.Formats.Other.csproj" />
+    <Project Path="src/DynaZip.Formats.Zip/DynaZip.Formats.Zip.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DynaZip.Tests/DynaZip.Tests.csproj" />
+  </Folder>
+</Solution>
