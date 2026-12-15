@@ -11,7 +11,7 @@ namespace DynaZip.App;
 /// <summary>Main archive window. All behaviour lives in <see cref="MainViewModel"/>; this class wires up the controls.</summary>
 public sealed partial class MainWindow : Window
 {
-    private IReadOnlyList<EntryItem> _dragItems = [];
+    private List<EntryItem> _dragItems = [];
     private bool _draggingOut;
 
     public MainWindow()
