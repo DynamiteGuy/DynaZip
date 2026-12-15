@@ -61,15 +61,22 @@ public sealed class ZipReader : IArchiveReader
     /// <summary>The archive comment, or an empty string.</summary>
     public string Comment { get; }
 
+    internal const FileShare ShareAll = FileShare.ReadWrite | FileShare.Delete;
+
     /// <summary>
     /// Opens a ZIP file from disk. Split archives are found automatically: pass the .zip of a
     /// .z01/.z02/.zip set, or any part of a .zip.001/.zip.002 set.
     /// </summary>
+    /// <remarks>
+    /// The file is shared for reading, writing and deleting, so an archive open in DynaZip never
+    /// blocks another program (a backup or disc-burning tool, say) from reading, moving or
+    /// replacing it.
+    /// </remarks>
     public static ZipReader Open(string path)
     {
         var (parts, layout) = SplitArchive.Resolve(path);
         Stream stream = layout == SplitArchive.Layout.OneFile
-            ? new FileStream(parts[0], FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.RandomAccess)
+            ? new FileStream(parts[0], FileMode.Open, FileAccess.Read, ShareAll, 1 << 16, FileOptions.RandomAccess)
             : new ConcatenatedReadStream(parts);
         try
         {
